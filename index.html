@@ -118,6 +118,8 @@
     .sh{font-size:14px;color:#8e1b1b;margin:14px 0 6px}
     @media(max-width:700px){.states{grid-template-columns:1fr}}
     .procrow{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:0 0 12px}
+    .sh2{font-size:15px;color:#fff;background:var(--blue);padding:6px 10px;border-radius:6px;margin:18px 0 4px}
+    .pname{font-size:14px;margin:8px 0 6px}.pname b{color:var(--blue);font-size:17px}
     .procrow .field{min-width:240px}
 </style></head>
 <body>
@@ -187,18 +189,20 @@
       <h2>1. Tính toán và tra bảng – mỗi trạng thái nhập 2 trong 4 thông số</h2>
       <div class="field" style="max-width:260px"><label>Áp suất khí quyển p (bar)</label><input id="tbP" type="number" value="1.01325" min="0.01" step="0.00001"></div>
       <div class="procrow" style="margin-top:12px">
-        <div class="field"><label>Quá trình</label><select id="tbProc"><option value="none">Không chọn</option><option value="dehum">Khử ẩm</option><option value="hum">Tăng ẩm</option></select></div>
-        <div class="field hide" id="tbHeatBox"><label>Gia nhiệt (tính Q): từ trạng thái → đến trạng thái</label><div class="vrow"><select id="tbHeatFrom"></select><select id="tbHeatTo"></select></div></div>
+        <div class="field"><label>Quá trình</label><select id="tbProc"><option value="none">Không chọn</option><option value="dehum">Khử ẩm</option><option value="hum">Tăng ẩm</option><option value="heat">Gia nhiệt</option><option value="cool">Làm lạnh</option></select></div>
+        <div class="field hide" id="tbHeatBox"><label id="tbHeatLbl">Gia nhiệt: từ trạng thái → đến trạng thái</label><div class="vrow"><select id="tbHeatFrom"></select><select id="tbHeatTo"></select></div></div>
       </div>
       <div class="how hide" id="tbProcHint">Mỗi trạng thái ứng với một vùng của máy (không khí đi từ Vùng 1 → 4, cảm biến đặt sau mỗi thiết bị): TT1 = Vùng 1 (cửa vào), TT2 = Vùng 2 (sau dàn lạnh), TT3 = Vùng 3 (sau điện trở sấy), TT4 = Vùng 4 (sau máy tạo ẩm).</div>
       <div class="states" id="tbStates"></div>
       <div class="chartbar"><button id="tbAdd" class="alt">＋ Thêm trạng thái</button><button id="tbToChart" class="alt">Đưa các trạng thái lên đồ thị I-d</button></div>
-      <h2 style="margin-top:16px">Khối lượng không khí khô &amp; lượng nước phun</h2>
+      <h2 style="margin-top:16px">Lưu lượng không khí khô &amp; lượng nước ngưng/phun</h2>
       <div class="sgrid">
-        <div class="field"><label>Lưu lượng thể tích V (nếu có)</label><div class="vrow"><input id="mV" type="number" min="0" step="any" placeholder="Bỏ trống nếu không tính"><select id="mVu"><option value="m3s">m³/s</option><option value="m3h">m³/h</option></select></div></div>
+        <div class="field"><label>Diện tích A</label><div class="vrow"><input id="mA" type="number" min="0" step="any" placeholder="nếu có"><select id="mAu"><option value="m2">m²</option><option value="cm2">cm²</option><option value="mm2">mm²</option></select></div></div>
+        <div class="field"><label>Vận tốc gió v</label><div class="vrow"><input id="mVel" type="number" min="0" step="any" placeholder="nếu có"><select id="mVelu"><option value="ms">m/s</option><option value="mmin">m/min</option><option value="kmh">km/h</option></select></div></div>
         <div class="field"><label>V đo tại</label><select id="mAt"></select></div>
         <div class="field"><label>Thời gian τ (s)</label><input id="mTau" type="number" value="1" min="0" step="any"></div>
       </div>
+      <div class="how">Lưu lượng thể tích V = A × v (bỏ trống A hoặc v nếu không cần tính). "V đo tại" mặc định là trạng thái sau cùng của bảng trên.</div>
       <div class="err" id="tbError"></div>
     </section>
 
@@ -743,7 +747,7 @@ const TB_NAMES={t:'Nhiệt độ khô t (°C)',rh:'Độ ẩm tương đối φ 
 const R_KK=287; // J/(kg.K)
 let tbStates=[{a:'t',av:27,b:'rh',bv:60},{a:'t',av:24,b:'rh',bv:80}];
 let tbRes=[];
-let tbG=NaN,heatTouched=false;   // tbG: lưu lượng KK khô G (kg/s) nếu đã nhập V
+let tbG=NaN,heatTouched=false,mAtTouched=false,tbHeatMode='';   // tbG: lưu lượng KK khô G (kg/s) nếu đã nhập A và v
 const row=(k,val,how)=>`<div class="drow"><div class="dk">${k}</div><div class="dv"><b>${val}</b><div class="how">${how}</div></div></div>`;
 const card=(lb,v,u)=>`<div class="result"><small>${lb}</small><b>${v}</b><small>${u}</small></div>`;
 const tbOpts=sel=>Object.entries(TB_NAMES).map(([k,n])=>`<option value="${k}" ${sel===k?'selected':''}>${n}</option>`).join('');
@@ -764,82 +768,119 @@ function fillStateSelect(id,keep){
   el.innerHTML=tbStates.map((_,i)=>`<option value="${i+1}">Trạng thái ${i+1}</option>`).join('');
   el.value=(+cur<=tbStates.length)?cur:'1';
 }
+function fillAt(){ // "V đo tại" mặc định = trạng thái sau cùng của bảng đầu vào (trừ khi người dùng tự chọn khác)
+  const el=$('mAt'),n=tbStates.length,cur=+el.value;
+  if(el.options.length!==n)el.innerHTML=tbStates.map((_,i)=>`<option value="${i+1}">Trạng thái ${i+1}</option>`).join('');
+  el.value=String((mAtTouched&&cur>=1&&cur<=n)?cur:n);
+}
 const METHOD={direct:'Tra thẳng',interp:'Nội suy tuyến tính',edge:'Lấy gần đúng hàng đầu bảng',derived:'Tra ngược bảng'};
-function tbMass(pa){
-  if($('mV').value==='')return{c:'',f:''};
-  let V=Number($('mV').value);const tau=Number($('mTau').value);
-  if(!(V>0))throw Error('Lưu lượng V phải lớn hơn 0.');
+const AU={m2:{f:1,t:'m²'},cm2:{f:1e-4,t:'cm²'},mm2:{f:1e-6,t:'mm²'}};
+const VU={ms:{f:1,t:'m/s'},mmin:{f:1/60,t:'m/min'},kmh:{f:1/3.6,t:'km/h'}};
+function tbMass(pa){ // lưu lượng thể tích V = A·v, G, khối lượng KK khô, lượng nước ngưng/phun (không phụ thuộc quá trình đã chọn)
+  const a0=$('mA').value,v0=$('mVel').value;
+  if(a0===''&&v0==='')return{c:'',f:''};
+  if(a0===''||v0==='')throw Error('Nhập đủ cả diện tích A và vận tốc gió v để tính lưu lượng thể tích V.');
+  const A=Number(a0),vel=Number(v0),tau=Number($('mTau').value);
+  if(!(A>0))throw Error('Diện tích A phải lớn hơn 0.');
+  if(!(vel>0))throw Error('Vận tốc gió v phải lớn hơn 0.');
   if(!(tau>0))throw Error('Thời gian τ phải lớn hơn 0.');
   if(tbRes.some(x=>!x.r))throw Error('Cần nhập đủ và hợp lệ các trạng thái để tính khối lượng.');
-  const m3h=$('mVu').value==='m3h',Vtxt=`${nf(V,4)} ${m3h?'m³/h':'m³/s'}`;
-  if(m3h)V/=3600;
-  const at=+$('mAt').value||1,sv=tbRes[at-1].r,T=sv.t+273;
+  const au=AU[$('mAu').value],vu=VU[$('mVelu').value];
+  const Am=A*au.f,vm=vel*vu.f,V=Am*vm;
+  const at=+$('mAt').value||tbRes.length,sv=tbRes[at-1].r,T=sv.t+273;
   const rho=(pa-sv.ph)*1e5/(R_KK*T),G=rho*V,mkk=G*tau;tbG=G;
-  let c=card('Khối lượng riêng KK khô ρ<sub>kk</sub>',nf(rho,4),'kg/m³')+card('Lưu lượng KK khô G',nf(G,5),'kg/s')+card(`Khối lượng KK khô trong ${nf(tau,3)} s`,nf(mkk,4),'kg');
-  let f=row('Khối lượng riêng KK khô ρ<sub>kk</sub>:',`${nf(rho,4)} kg/m³`,`Tại trạng thái ${at}: ρ<sub>kk</sub> = (p − p<sub>h</sub>)·10<sup>5</sup>/(R·T) = (${nf(pa,5)} − ${nf(sv.ph)})·10<sup>5</sup>/(${R_KK} × ${nf(T,3)}) = ${nf(rho,5)} kg/m³ (R = 287 J/kg·K, T = t + 273).`)+
-    row('Lưu lượng KK khô G:',`${nf(G,5)} kg/s`,`G = ρ<sub>kk</sub>·V = ${nf(rho,5)} × ${nf(V,6)} m³/s = ${nf(G,5)} kg/s (V = ${Vtxt}).`)+
+  const conv=(au.f!==1||vu.f!==1)?` Đổi đơn vị: A = ${nf(A,6)} ${au.t} = ${nf(Am,8)} m²; v = ${nf(vel,5)} ${vu.t} = ${nf(vm,6)} m/s.`:'';
+  let c=card('Lưu lượng thể tích V = A·v',nf(V,5),`m³/s (= ${nf(V*3600,3)} m³/h)`)+card('Khối lượng riêng KK khô ρ<sub>kk</sub>',nf(rho,4),'kg/m³')+card('Lưu lượng KK khô G',nf(G,5),'kg/s')+card(`Khối lượng KK khô trong ${nf(tau,3)} s`,nf(mkk,4),'kg');
+  let f=row('Lưu lượng thể tích V:',`${nf(V,5)} m³/s`,`V = A·v = ${nf(Am,6)} m² × ${nf(vm,5)} m/s = ${nf(V,6)} m³/s = ${nf(V*3600,4)} m³/h.${conv}`)+
+    row('Khối lượng riêng KK khô ρ<sub>kk</sub>:',`${nf(rho,4)} kg/m³`,`Tại trạng thái ${at}: ρ<sub>kk</sub> = (p − p<sub>h</sub>)·10<sup>5</sup>/(R·T) = (${nf(pa,5)} − ${nf(sv.ph)})·10<sup>5</sup>/(${R_KK} × ${nf(T,3)}) = ${nf(rho,5)} kg/m³ (R = 287 J/kg·K, T = t + 273).`)+
+    row('Lưu lượng KK khô G:',`${nf(G,5)} kg/s`,`G = ρ<sub>kk</sub>·V = ${nf(rho,5)} × ${nf(V,6)} m³/s = ${nf(G,5)} kg/s.`)+
     row(`Khối lượng KK khô trong ${nf(tau,3)} s:`,`${nf(mkk,4)} kg`,`m<sub>kk</sub> = G·τ = ${nf(G,5)} × ${nf(tau,3)} = ${nf(mkk,5)} kg.`);
   for(let i=0;i<tbRes.length-1;i++){
     const a=tbRes[i].r,b=tbRes[i+1].r,W=G*(b.d-a.d),Wt=W*tau,sp=W>=0,tag=`TT${i+1}→TT${i+2}`,nm=sp?'Lượng nước phun':'Lượng nước ngưng';
     c+=card(`${nm} ${tag} trong ${nf(tau,3)} s`,nf(Math.abs(Wt)*1000,3),`g (${nf(Math.abs(Wt),6)} kg)`);
     f+=row(`${nm} W ${tag}:`,`${nf(Math.abs(W)*1000,4)} g/s (= ${nf(Math.abs(Wt)*1000,3)} g trong ${nf(tau,3)} s)`,`W = G·(d<sub>${i+2}</sub> − d<sub>${i+1}</sub>) = ${nf(G,5)} × (${nf(b.d,6)} − ${nf(a.d,6)}) = ${nf(W,7)} kg/s${sp?'':' (âm: nước ngưng ra)'}.`);
   }
-  return{c:`<h3 class="sh">Khối lượng không khí khô &amp; lượng nước phun</h3><div class="results">${c}</div>`,f};
+  const ttl='Lưu lượng không khí khô &amp; lượng nước ngưng/phun';
+  return{c:`<h3 class="sh">${ttl}</h3><div class="results">${c}</div>`,f:`<h3 class="sh">${ttl}</h3>`+f};
 }
+const PROC_NAME={dehum:'Khử ẩm',hum:'Tăng ẩm',heat:'Gia nhiệt',cool:'Làm lạnh'};
 function fillHeat(){
-  const n=tbStates.length;
-  [['tbHeatFrom',2],['tbHeatTo',3]].forEach(([id,def])=>{
+  const mode=$('tbProc').value,n=tbStates.length;
+  if(mode!=='heat'&&mode!=='cool')return;
+  const changed=(mode!==tbHeatMode);
+  if(changed){heatTouched=false;tbHeatMode=mode;}
+  $('tbHeatLbl').textContent=(mode==='cool'?'Làm lạnh':'Gia nhiệt')+': từ trạng thái → đến trạng thái';
+  const defs=mode==='cool'?[1,2]:[2,3];
+  [['tbHeatFrom',Math.min(defs[0],n-1)],['tbHeatTo',Math.min(defs[1],n)]].forEach(([id,def])=>{
     const el=$(id);if(el.options.length===n&&heatTouched)return;
     const cur=+el.value;
     if(el.options.length!==n)el.innerHTML=tbStates.map((_,i)=>`<option value="${i+1}">Trạng thái ${i+1}</option>`).join('');
-    el.value=String((heatTouched&&cur>=1&&cur<=n)?cur:Math.min(n,def));
+    el.value=String((heatTouched&&cur>=1&&cur<=n)?cur:Math.max(1,def));
   });
 }
-function tbProcess(){ // quá trình khử ẩm / tăng ẩm + gia nhiệt (mỗi vùng của máy = 1 trạng thái)
+const procHead=name=>`<h3 class="sh2">Thông số quá trình</h3><div class="pname">Tên quá trình: <b>${name}</b></div>`;
+function tbProcess(){ // khử ẩm / tăng ẩm / gia nhiệt / làm lạnh – mỗi quá trình hiện đúng các đại lượng đặc trưng
   const mode=$('tbProc').value,out={c:'',f:'',w:[]};
-  $('tbHeatBox').classList.toggle('hide',mode==='none');$('tbProcHint').classList.toggle('hide',mode==='none');
+  const ft=mode==='heat'||mode==='cool';
+  $('tbHeatBox').classList.toggle('hide',!ft);$('tbProcHint').classList.toggle('hide',mode==='none');
   if(mode==='none')return out;
-  const S=i=>(tbRes[i-1]||{}).r,hum=mode==='hum',k=hum?4:2,from=hum?3:1,nm=hum?'tăng ẩm':'khử ẩm';
-  const sk=S(k),sf=S(from);
-  if(!sk)out.w.push(`Quá trình ${nm}: cần nhập đủ trạng thái ${k} (Vùng ${k}).`);
-  else{
-    out.c+=`<h3 class="sh">Quá trình ${nm}</h3><div class="results">`+card(`Độ ẩm sau ${nm} φ<sub>${k}</sub>`,nf(sk.phi*100,3),`% (trạng thái ${k})`);
-    out.f+=`<h3 class="sh">Quá trình ${nm}</h3>`+row(`φ<sub>${k}</sub> – độ ẩm không khí sau ${nm}:`,`${nf(sk.phi*100,3)} %`,
-      hum?`Là độ ẩm tương đối tại trạng thái 4: cảm biến Vùng 4 đặt sau máy tạo ẩm nên φ<sub>4</sub> chính là độ ẩm sau tăng ẩm.`
-         :`Là độ ẩm tương đối tại trạng thái 2: cảm biến Vùng 2 đặt sau dàn lạnh nên φ<sub>2</sub> chính là độ ẩm sau khử ẩm. Nếu φ<sub>2</sub> = 100% thì nhập φ = 100 cho điểm 2, đồ thị sẽ đi từ điểm 1 thẳng đứng xuống đường φ = 100% rồi theo đường bão hòa tới điểm 2.`);
-    if(sf){
-      const dd=(sk.d-sf.d)*1000;
-      out.c+=card(hum?`Lượng ẩm thêm vào d<sub>${k}</sub> − d<sub>${from}</sub>`:`Lượng ẩm tách ra d<sub>${from}</sub> − d<sub>${k}</sub>`,nf(Math.abs(dd),3),'g/kg kk');
-      out.f+=row(hum?`d<sub>4</sub> − d<sub>3</sub>:`:`d<sub>1</sub> − d<sub>2</sub>:`,`${nf(Math.abs(dd),3)} g/kg kk`,`= |${nf(sk.d*1000,3)} − ${nf(sf.d*1000,3)}| g/kg kk.`);
-      if(hum&&!(sk.d>sf.d))out.w.push('Tăng ẩm cần d₄ > d₃.');
-      if(!hum&&!(sk.d<sf.d))out.w.push('Khử ẩm cần d₂ < d₁.');
+  const S=i=>(tbRes[i-1]||{}).r,nm0=PROC_NAME[mode];
+  if(mode==='dehum'||mode==='hum'){
+    const hum=mode==='hum',k=hum?4:2,from=hum?3:1,nm=hum?'tăng ẩm':'khử ẩm';
+    const sk=S(k),sf=S(from);
+    out.c+=procHead(nm0);out.f+=procHead(nm0);
+    if(!sk)out.w.push(`Quá trình ${nm}: cần nhập đủ trạng thái ${k} (Vùng ${k}).`);
+    else{
+      out.c+=`<div class="results">`+card(`Độ ẩm sau ${nm} φ<sub>${k}</sub>`,nf(sk.phi*100,3),`% (trạng thái ${k})`);
+      out.f+=row(`φ<sub>${k}</sub> – độ ẩm không khí sau ${nm}:`,`${nf(sk.phi*100,3)} %`,
+        hum?`Là độ ẩm tương đối tại trạng thái 4: cảm biến Vùng 4 đặt sau máy tạo ẩm nên φ<sub>4</sub> chính là độ ẩm sau tăng ẩm.`
+           :`Là độ ẩm tương đối tại trạng thái 2: cảm biến Vùng 2 đặt sau dàn lạnh nên φ<sub>2</sub> chính là độ ẩm sau khử ẩm. Nếu φ<sub>2</sub> = 100% thì nhập φ = 100 cho điểm 2, đồ thị sẽ đi từ điểm 1 thẳng đứng xuống đường φ = 100% rồi theo đường bão hòa tới điểm 2.`);
+      if(sf){
+        const dd=(sk.d-sf.d)*1000;
+        out.c+=card(hum?`Lượng ẩm thêm vào d<sub>${k}</sub> − d<sub>${from}</sub>`:`Lượng ẩm tách ra d<sub>${from}</sub> − d<sub>${k}</sub>`,nf(Math.abs(dd),3),'g/kg kk');
+        out.f+=row(hum?`d<sub>4</sub> − d<sub>3</sub>:`:`d<sub>1</sub> − d<sub>2</sub>:`,`${nf(Math.abs(dd),3)} g/kg kk`,`= |${nf(sk.d*1000,3)} − ${nf(sf.d*1000,3)}| g/kg kk.`);
+        if(hum&&!(sk.d>sf.d))out.w.push('Tăng ẩm cần d₄ > d₃.');
+        if(!hum&&!(sk.d<sf.d))out.w.push('Khử ẩm cần d₂ < d₁.');
+      }
+      out.c+='</div>';
     }
-    out.c+='</div>';
+    return out;
   }
-  // gia nhiệt: Q = G·(I_đến − I_từ)
-  const hf=+$('tbHeatFrom').value,ht=+$('tbHeatTo').value,a=S(hf),b=S(ht);
-  if(hf===ht)out.w.push('Gia nhiệt: hãy chọn hai trạng thái khác nhau.');
-  else if(!a||!b)out.w.push(`Gia nhiệt: cần nhập đủ trạng thái ${hf} và ${ht}.`);
-  else{
-    const dj=b.I-a.I,dk=dj/KCAL_TO_KJ;
-    out.c+=`<h3 class="sh">Gia nhiệt (trạng thái ${hf} → ${ht})</h3><div class="results">`+card(`q = I<sub>${ht}</sub> − I<sub>${hf}</sub>`,nf(dk,3),'kcal/kg kk')+card(`q = I<sub>${ht}</sub> − I<sub>${hf}</sub>`,nf(dj,3),'kJ/kg kk');
-    let how=`q = I<sub>${ht}</sub> − I<sub>${hf}</sub> = ${nf(b.I/KCAL_TO_KJ,3)} − ${nf(a.I/KCAL_TO_KJ,3)} = ${nf(dk,3)} kcal/kg kk (= ${nf(dj,3)} kJ/kg kk).`;
-    if(Number.isFinite(tbG)){
-      const kW=tbG*dj;
-      out.c+=card(`Nhiệt lượng Q = G·(I<sub>${ht}</sub> − I<sub>${hf}</sub>)`,nf(kW,4),`kW (= ${nf(kW*3600/KCAL_TO_KJ,1)} kcal/h)`);
-      how+=` Q = G·(I<sub>${ht}</sub> − I<sub>${hf}</sub>) = ${nf(tbG,5)} × ${nf(dj,3)} = ${nf(kW,4)} kW = ${nf(kW*3600/KCAL_TO_KJ,2)} kcal/h.`;
-    }else how+=' Nhập lưu lượng V ở mục "Khối lượng không khí khô" bên dưới để tính Q = G·(I<sub>'+ht+'</sub> − I<sub>'+hf+'</sub>).';
-    out.c+='</div>';
-    out.f+=row(`Gia nhiệt ${hf} → ${ht}:`,`q = ${nf(dk,3)} kcal/kg kk`,how);
-    if(dj<0)out.w.push(`Gia nhiệt: I<sub>${ht}</sub> < I<sub>${hf}</sub> nên đoạn này đang làm lạnh, không phải gia nhiệt.`.replace(/<[^>]+>/g,''));
+  // ----- gia nhiệt / làm lạnh: từ trạng thái hf → đến trạng thái ht -----
+  const cool=mode==='cool',hf=+$('tbHeatFrom').value,ht=+$('tbHeatTo').value,a=S(hf),b=S(ht);
+  out.c+=procHead(`${nm0} (trạng thái ${hf} → ${ht})`);out.f+=procHead(`${nm0} (trạng thái ${hf} → ${ht})`);
+  if(hf===ht){out.w.push(`${nm0}: hãy chọn hai trạng thái khác nhau.`);return out;}
+  if(!a||!b){out.w.push(`${nm0}: cần nhập đủ trạng thái ${hf} và ${ht}.`);return out;}
+  const hi=cool?hf:ht,lo=cool?ht:hf,Ih=cool?a:b,Il=cool?b:a;   // Gia nhiệt: I_đến − I_từ ; Làm lạnh: I_từ − I_đến
+  const dj=Ih.I-Il.I,dk=dj/KCAL_TO_KJ,dt=Ih.t-Il.t,dd=(b.d-a.d)*1000;
+  const qn=cool?'Nhiệt lượng làm lạnh':'Nhiệt lượng gia nhiệt',tn=cool?'Độ giảm nhiệt độ':'Độ tăng nhiệt độ';
+  out.c+=`<div class="results">`+card(`${tn} Δt = t<sub>${hi}</sub> − t<sub>${lo}</sub>`,nf(dt,3),'°C')
+    +card(`Độ ẩm tương đối φ<sub>${hf}</sub> → φ<sub>${ht}</sub>`,`${nf(a.phi*100,3)} → ${nf(b.phi*100,3)}`,'%')
+    +card(`${qn} q = I<sub>${hi}</sub> − I<sub>${lo}</sub>`,nf(dk,3),'kcal/kg kk')
+    +card(`${qn} q = I<sub>${hi}</sub> − I<sub>${lo}</sub>`,nf(dj,3),'kJ/kg kk');
+  out.f+=row(`${tn} Δt:`,`${nf(dt,3)} °C`,`Δt = t<sub>${hi}</sub> − t<sub>${lo}</sub> = ${nf(Ih.t,3)} − ${nf(Il.t,3)} = ${nf(dt,3)} °C.`);
+  let how=`q = I<sub>${hi}</sub> − I<sub>${lo}</sub> = ${nf(Ih.I/KCAL_TO_KJ,3)} − ${nf(Il.I/KCAL_TO_KJ,3)} = ${nf(dk,3)} kcal/kg kk (= ${nf(dj,3)} kJ/kg kk).`;
+  if(cool&&dd<-0.05){
+    out.c+=card(`Lượng ẩm tách ra d<sub>${hf}</sub> − d<sub>${ht}</sub>`,nf(-dd,3),'g/kg kk');
+    how+=` Có ngưng ẩm: d giảm từ ${nf(a.d*1000,3)} xuống ${nf(b.d*1000,3)} g/kg kk (làm lạnh kèm khử ẩm), q gồm cả nhiệt ngưng tụ.`;
   }
+  if(Number.isFinite(tbG)){
+    const kW=tbG*dj;
+    out.c+=card(`${cool?'Công suất lạnh':'Công suất gia nhiệt'} Q = G·(I<sub>${hi}</sub> − I<sub>${lo}</sub>)`,nf(kW,4),`kW (= ${nf(kW*3600/KCAL_TO_KJ,1)} kcal/h)`);
+    how+=` Q = G·(I<sub>${hi}</sub> − I<sub>${lo}</sub>) = ${nf(tbG,5)} × ${nf(dj,3)} = ${nf(kW,4)} kW = ${nf(kW*3600/KCAL_TO_KJ,2)} kcal/h.`;
+  }else how+=' Nhập diện tích A và vận tốc gió v ở mục "Lưu lượng không khí khô" bên trên để tính Q = G·(I<sub>'+hi+'</sub> − I<sub>'+lo+'</sub>).';
+  out.c+='</div>';
+  out.f+=row(`${qn} ${hf} → ${ht}:`,`q = ${nf(dk,3)} kcal/kg kk`,how);
+  if(dj<0)out.w.push(cool?`Làm lạnh: I${ht} > I${hf} nên đoạn này đang gia nhiệt, không phải làm lạnh.`:`Gia nhiệt: I${ht} < I${hf} nên đoạn này đang làm lạnh, không phải gia nhiệt.`);
+  if(!cool&&Math.abs(dd)>0.05)out.w.push(`Gia nhiệt thuần túy cần d không đổi (d${hf} = ${nf(a.d*1000,3)}; d${ht} = ${nf(b.d*1000,3)} g/kg kk): hãy kiểm tra lại φ của trạng thái ${ht}.`);
+  if(cool&&dd>0.05)out.w.push(`Làm lạnh có d tăng (d${hf} = ${nf(a.d*1000,3)}; d${ht} = ${nf(b.d*1000,3)} g/kg kk): hãy kiểm tra lại hai trạng thái đã chọn.`);
   return out;
 }
 function tbCalc(){
   tbG=NaN;
   const pa=Number($('tbP').value);
   tbRes=tbStates.map(s=>{try{return{r:tbSolve(s.a,tbNum(s.av),s.b,tbNum(s.bv),pa,true)};}catch(e){return{err:e.message};}});
-  fillStateSelect('mAt');fillStateSelect('msTo');fillHeat();
+  fillAt();fillStateSelect('msTo');fillHeat();
   const errs=tbRes.map((x,i)=>x.err?`Trạng thái ${i+1}: ${escapeHtml(x.err)}`:'').filter(Boolean);
   let cards='',tra='',form='';
   tbRes.forEach((x,i)=>{
@@ -852,20 +893,22 @@ function tbCalc(){
     if(r.dHow!=='Đề bài cho.')form+=row('Độ chứa hơi d:',`${nf(r.d*1000,3)} g/kg kk`,r.dHow);
     if(!r.given.h)form+=row('Entanpi I:',`${nf(Ik,3)} kcal/kg kk`,`${r.IHow} Đổi: I = ${nf(r.I,3)}/${KCAL_TO_KJ} = ${nf(Ik,3)} kcal/kg kk.`);
   });
-  let mc='',mf='';
-  try{const m=tbMass(pa);mc=m.c;mf=(m.f?'<h3 class="sh">Khối lượng không khí khô &amp; lượng nước phun</h3>'+m.f:'');}
+  if(cards)cards='<h3 class="sh2">Thông số cơ bản</h3>'+cards;
+  let mc='',mf='',pr={c:'',f:'',w:[]};
+  try{const m=tbMass(pa);mc=m.c;mf=m.f;}
   catch(e){errs.push(escapeHtml(e.message));}
-  try{const pr=tbProcess();cards+=pr.c;form+=pr.f;pr.w.forEach(w=>errs.push(escapeHtml(w)));}
+  try{pr=tbProcess();pr.w.forEach(w=>errs.push(escapeHtml(w)));}
   catch(e){errs.push(escapeHtml(e.message));}
-  cards+=mc;form+=mf;
+  cards+=mc+pr.c;form+=mf+pr.f;
   $('tbError').innerHTML=errs.join('<br>');
   $('tbCards').innerHTML=cards||'<span class="sub">Nhập đủ hai thông số hợp lệ để xem kết quả.</span>';
   $('tbTraDetail').innerHTML=tra;$('tbFormula').innerHTML=form;
   msRecalc();
 }
 $('tbAdd').onclick=()=>{tbStates.push({a:'t',av:25,b:'rh',bv:50});tbRender();};
-['tbP','mV','mTau'].forEach(id=>$(id).addEventListener('input',tbCalc));
-['mVu','mAt','tbProc'].forEach(id=>$(id).addEventListener('change',tbCalc));
+['tbP','mA','mVel','mTau'].forEach(id=>$(id).addEventListener('input',tbCalc));
+['mAu','mVelu','tbProc'].forEach(id=>$(id).addEventListener('change',tbCalc));
+$('mAt').addEventListener('change',()=>{mAtTouched=true;tbCalc();});
 ['tbHeatFrom','tbHeatTo'].forEach(id=>$(id).addEventListener('change',()=>{heatTouched=true;tbCalc();}));
 $('tbToChart').onclick=()=>{
   const ok=tbRes.filter(x=>x.r);
