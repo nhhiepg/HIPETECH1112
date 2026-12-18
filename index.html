@@ -935,6 +935,28 @@ function tbProcess(){ // khử ẩm / tăng ẩm / gia nhiệt / làm lạnh –
   if(cool&&dd>0.05)out.w.push(`Làm lạnh có d tăng (d${hf} = ${nf(a.d*1000,3)}; d${ht} = ${nf(b.d*1000,3)} g/kg kk): hãy kiểm tra lại hai trạng thái đã chọn.`);
   return out;
 }
+// Tính nhiệt độ đọng sương và nhiệt độ nhiệt kế ướt cho mục Tra bảng.
+// r.ph và r.pa đang lưu theo bar; pws() và phương trình tâm ướt dùng kPa.
+function tbDewPoint(r){
+  const pv=r.ph*100; // bar -> kPa
+  if(!(pv>0) || !Number.isFinite(pv))throw Error('Không xác định được áp suất riêng phần hơi để tính nhiệt độ đọng sương.');
+  if(Math.abs(pws(r.t)-pv)<1e-10)return r.t;
+  return bisect(T=>pws(T)-pv,-80,r.t);
+}
+function tbWetBulb(r){
+  const P=r.pa*100; // bar -> kPa
+  const pv=r.ph*100; // bar -> kPa
+  const t=r.t;
+  if(!(P>0) || !(pv>0) || !Number.isFinite(P+pv))throw Error('Không xác định được áp suất để tính nhiệt độ ướt.');
+  if(Math.abs(r.phi-1)<1e-10)return t;
+  const f=tw=>{
+    // Hệ số tâm ướt cho nhiệt kế thông gió; dưới 0 °C dùng hệ số bề mặt băng.
+    const A=tw>=0?0.00066*(1+0.00115*tw):0.00058*(1+0.00115*tw);
+    return pws(tw)-A*P*(t-tw)-pv;
+  };
+  return bisect(f,-80,t);
+}
+
 function tbCalc(){
   tbG=NaN;
   const pa=Number($('tbP').value);
@@ -944,7 +966,14 @@ function tbCalc(){
   let cards='',tra='',form='';
   tbRes.forEach((x,i)=>{
     if(!x.r)return;const r=x.r,Ik=r.I/KCAL_TO_KJ;
-    cards+=`<h3 class="sh">Trạng thái ${i+1}</h3><div class="results">`+card('Nhiệt độ khô t',nf(r.t,3),'°C')+card('Độ ẩm tương đối φ',nf(r.phi*100,3),'%')+card('Độ chứa hơi d',nf(r.d*1000,3),'g/kg kk')+card('Entanpi I',nf(Ik,3),'kcal/kg kk')+'</div>';
+    const tDew=tbDewPoint(r),tWet=tbWetBulb(r);
+    cards+=`<h3 class="sh">Trạng thái ${i+1}</h3><div class="results">`
+      +card('Nhiệt độ khô t',nf(r.t,3),'°C')
+      +card('Độ ẩm tương đối φ',nf(r.phi*100,3),'%')
+      +card('Độ chứa hơi d',nf(r.d*1000,3),'g/kg kk')
+      +card('Entanpi I',nf(Ik,3),'kcal/kg kk')
+      +card('Nhiệt độ đọng sương tđs',nf(tDew,3),'°C')
+      +card('Nhiệt độ ướt tư',nf(tWet,3),'°C')+'</div>';
     tra+=row(`Trạng thái ${i+1}:`,`p<sub>bh</sub> = ${nf(r.pbh,6)} bar`,`<b>${METHOD[r.pbhInfo.kind]||'Tra bảng'}:</b> ${r.pbhInfo.text}${r.tHow?'<br><b>Tìm t:</b> '+r.tHow:''}`);
     form+=`<h3 class="sh">Trạng thái ${i+1}</h3>`;
     form+=row('Áp suất riêng phần hơi nước p<sub>h</sub>:',`${nf(r.ph,6)} bar`,r.phHow);
